@@ -5,7 +5,7 @@ import yfinance as yf
 import pandas as pd
 import numpy as np
 import matplotlib
-matplotlib.use("Agg")  # ضروری برای اجرا روی سرور بدون مانیتور (GitHub Actions)
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from datetime import datetime, timezone
 import warnings
@@ -22,7 +22,7 @@ LEVERAGE        = 100
 STATE_FILE      = "state.json"
 CHART_FILE      = "gold_signal_chart.png"
 
-# پارامترهای تاییدشده در بک‌تست ۱ ساله (+22.36% | PF: 1.73 | MaxDD: -5.18%)
+# پارامترهای تاییدشده در بک‌تست ۱ ساله
 ATR_SL_MULT     = 1.5
 RR_RATIO        = 2.5
 BE_TRIGGER_RR   = 1.0
@@ -43,17 +43,19 @@ def save_last_candle(candle_time: str):
 
 def send_telegram_text(message: str):
     if not BOT_TOKEN or not CHAT_ID:
-        print("خطا: TELEGRAM_BOT_TOKEN یا TELEGRAM_CHAT_ID تنظیم نشده است.")
+        print("❌ خطا: TELEGRAM_BOT_TOKEN یا TELEGRAM_CHAT_ID در Secrets تنظیم نشده است.")
         print(message)
         return
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
     payload = {"chat_id": CHAT_ID, "text": message, "parse_mode": "HTML"}
     resp = requests.post(url, json=payload, timeout=15)
     print(f"Telegram text status: {resp.status_code}")
+    if resp.status_code != 200:
+        print(f"❌ خطای تلگرام: {resp.text}")
 
 def send_telegram_photo(image_path: str, caption: str):
     if not BOT_TOKEN or not CHAT_ID:
-        print("خطا: TELEGRAM_BOT_TOKEN یا TELEGRAM_CHAT_ID تنظیم نشده است.")
+        print("❌ خطا: TELEGRAM_BOT_TOKEN یا TELEGRAM_CHAT_ID تنظیم نشده است.")
         print(caption)
         return
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendPhoto"
@@ -62,9 +64,10 @@ def send_telegram_photo(image_path: str, caption: str):
         data = {"chat_id": CHAT_ID, "caption": caption, "parse_mode": "HTML"}
         resp = requests.post(url, data=data, files=files, timeout=30)
     print(f"Telegram photo status: {resp.status_code}")
+    if resp.status_code != 200:
+        print(f"❌ خطای تلگرام: {resp.text}")
 
 def generate_signal_chart(df_slice: pd.DataFrame, signal: int, entry: float, sl: float, be: float, tp: float, candle_time: str):
-    """رسم نمودار کندلی ۴ ساعته طلا به همراه EMA50 و خطوط ورود، حد ضرر، ریسک‌فری و حد سود"""
     plot_df = df_slice.tail(55).reset_index()
     x = np.arange(len(plot_df))
 
@@ -73,7 +76,6 @@ def generate_signal_chart(df_slice: pd.DataFrame, signal: int, entry: float, sl:
     fig.patch.set_facecolor("#0f172a")
     ax.set_facecolor("#0f172a")
 
-    # رسم کندل‌ها (بدنه و شدو)
     for i, row in plot_df.iterrows():
         color = "#22c55e" if row["Close"] >= row["Open"] else "#ef4444"
         ax.plot([i, i], [row["Low"], row["High"]], color=color, linewidth=1.1, zorder=2)
@@ -81,16 +83,13 @@ def generate_signal_chart(df_slice: pd.DataFrame, signal: int, entry: float, sl:
         body_height = max(abs(row["Close"] - row["Open"]), 0.2)
         ax.bar(i, body_height, bottom=body_bottom, width=0.6, color=color, edgecolor=color, zorder=3)
 
-    # رسم EMA50
     ax.plot(x, plot_df["EMA50"], color="#38bdf8", linewidth=1.6, label="EMA 50", zorder=4)
 
-    # خطوط افقی معامله (Entry, SL, BE, TP)
     ax.axhline(entry, color="#facc15", linestyle="-",  linewidth=1.5, label=f"Entry: ${entry:,.2f}")
     ax.axhline(sl,    color="#f43f5e", linestyle="--", linewidth=1.5, label=f"SL: ${sl:,.2f}")
     ax.axhline(be,    color="#a855f7", linestyle=":",  linewidth=1.4, label=f"BE (1:1): ${be:,.2f}")
     ax.axhline(tp,    color="#10b981", linestyle="--", linewidth=1.5, label=f"TP (1:2.5): ${tp:,.2f}")
 
-    # علامت فلش روی کندل سیگنال (آخرین کندل بسته‌شده)
     sig_idx = len(plot_df) - 1
     if signal == 1:
         ax.scatter(sig_idx, plot_df.loc[sig_idx, "Low"] - 8, marker="^", color="#22c55e", s=140, zorder=5)
@@ -99,7 +98,6 @@ def generate_signal_chart(df_slice: pd.DataFrame, signal: int, entry: float, sl:
         ax.scatter(sig_idx, plot_df.loc[sig_idx, "High"] + 8, marker="v", color="#ef4444", s=140, zorder=5)
         title_dir = "SELL SIGNAL"
 
-    # تنظیم محور افقی (تاریخ)
     tick_indices = np.linspace(0, len(plot_df) - 1, 7, dtype=int)
     tick_labels = [plot_df.loc[idx, "Datetime"].strftime("%m-%d %H:%M") if "Datetime" in plot_df.columns
                    else plot_df.iloc[idx, 0].strftime("%m-%d %H:%M") for idx in tick_indices]
@@ -125,12 +123,10 @@ def run_scanner():
         if isinstance(df_temp.columns, pd.MultiIndex):
             df_temp.columns = df_temp.columns.get_level_values(0)
 
-    # تبدیل به تایم‌فریم ۴ ساعته
     df = gold.resample("4h").agg({
         "Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"
     }).dropna()
 
-    # لایه کلان (Macro) با شیفت ۱ روزه
     macro = pd.DataFrame(index=dxy.index)
     macro["DXY_Close"] = dxy["Close"]
     macro["DXY_EMA20"] = dxy["Close"].ewm(span=20, adjust=False).mean()
@@ -148,7 +144,6 @@ def run_scanner():
     macro_shifted = macro[["DXY_Close", "TNX_Close", "Macro_Score"]].shift(1)
     df = df.merge(macro_shifted, left_on="Date", right_index=True, how="left").ffill().dropna()
 
-    # اندیکاتورها
     df["EMA50"] = df["Close"].ewm(span=50, adjust=False).mean()
 
     tr = pd.concat([
@@ -164,24 +159,20 @@ def run_scanner():
     df["Active_Session"] = df["Hour_UTC"].between(7, 20)
     df.dropna(inplace=True)
 
-    # شرط‌های ورود
     buy_cond  = df["Active_Session"] & (df["Close"] > df["EMA50"]) & (df["Close"] > df["High_Break"]) & (df["Macro_Score"] >= 0)
     sell_cond = df["Active_Session"] & (df["Close"] < df["EMA50"]) & (df["Close"] < df["Low_Break"])  & (df["Macro_Score"] <= 0)
     df["Signal"] = np.where(buy_cond, 1, np.where(sell_cond, -1, 0))
 
-    # بررسی آخرین کندل بسته‌شده (iloc[-2])
     closed_df   = df.iloc[:-1]
     last        = closed_df.iloc[-1]
     candle_time = closed_df.index[-1].strftime("%Y-%m-%d %H:%M UTC")
-    now_utc_hour = datetime.now(timezone.utc).hour
-    is_manual   = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+    run_time    = datetime.now(timezone.utc).strftime("%H:%M UTC")
 
     price  = last["Close"]
     atr    = last["ATR"]
     r_dist = atr * ATR_SL_MULT
     signal = int(last["Signal"])
 
-    # محاسبه حجم و مارجین برای اهرم 1:100
     risk_usd   = ACCOUNT_CAPITAL * RISK_PER_TRADE
     oz_size    = risk_usd / r_dist
     lot_size   = oz_size / 100.0
@@ -192,7 +183,7 @@ def run_scanner():
 
     last_sent = load_last_candle()
 
-    # ارسال سیگنال جدید همراه با تصویر نمودار
+    # ۱. اگر سیگنال جدید بود: ارسال نمودار + جزئیات کامل معامله
     if signal != 0 and candle_time != last_sent:
         is_buy = (signal == 1)
         direction = "🚀 خرید (BUY)" if is_buy else "🔻 فروش (SELL)"
@@ -226,21 +217,20 @@ def run_scanner():
         if os.path.exists(CHART_FILE):
             os.remove(CHART_FILE)
 
-    # گزارش سلامت روزانه ساعت 12 UTC یا در اجرای دستی
-    elif now_utc_hour == 12 or is_manual:
+    # ۲. در غیر این صورت: ارسال همیشگی گزارش وضعیت بازار در هر بار اجرا
+    else:
         msg = (
-            f"<b>💓 گزارش وضعیت ربات طلا (4H Quant)</b>\n"
-            f"🕒 کندل: <code>{candle_time}</code>\n"
+            f"<b>📊 گزارش وضعیت انس طلا (4H Quant)</b>\n"
+            f"🕒 زمان اجرا: <code>{run_time}</code> | کندل: <code>{candle_time}</code>\n"
+            f"━━━━━━━━━━━━━━━━━━\n"
             f"💰 قیمت انس: <code>${price:,.2f}</code>\n"
             f"🌍 وضعیت کلان: {macro_str}\n"
             f"📈 روند 4H: {trend_str}\n"
             f"📊 نوسان (ATR14): <code>${atr:.2f}</code>\n"
             f"⚖️ حجم مجاز فعلی: <b>{lot_size:.2f} لات</b> (مارجین: <code>${margin_req:,.2f}</code>)\n"
-            f"⏳ سیگنال فعلی: <b>صبر (WAIT)</b>"
+            f"⏳ وضعیت سیگنال: <b>صبر (WAIT)</b>"
         )
         send_telegram_text(msg)
-    else:
-        print(f"[{candle_time}] No new signal. Price: ${price:,.2f}")
 
 if __name__ == "__main__":
     run_scanner()
