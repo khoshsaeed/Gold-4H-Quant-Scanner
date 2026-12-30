@@ -1,0 +1,38 @@
+name: Gold 4H Quant Scanner
+
+on:
+  schedule:
+    # اجرا ۵ دقیقه بعد از بسته شدن کندل‌های 4H سشن لندن و نیویورک (دوشنبه تا جمعه)
+    - cron: '5 8,12,16,20 * * 1-5'
+  workflow_dispatch:
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Restore state cache
+        uses: actions/cache@v4
+        with:
+          path: state.json
+          key: gold-state-${{ github.run_id }}
+          restore-keys: |
+            gold-state-
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run Gold Scanner
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          ACCOUNT_CAPITAL: ${{ secrets.ACCOUNT_CAPITAL }}
+          RISK_PER_TRADE: ${{ secrets.RISK_PER_TRADE }}
+        run: python gold_scanner.py
